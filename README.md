@@ -1,49 +1,63 @@
-# PSL — Painel de Sensores
+# Projeto (troque pelo nome do sistema)
 
-Este repositório se destina ao desenvolvimento do projeto final da unidade curricular Programação em Sistamas Linux. O projeto consiste na elaboração de um programa que implementa um painel de monitoramento de sensores em ambiente Linux, executando em segundo plano como um serviço do sistema e exibindo métricas de hardware e ambiente em tempo real.
+<!-- TODO: uma frase sobre o que o sistema faz, e os integrantes do grupo. -->
 
+**Integrantes:** Nome 1, Nome 2, Nome 3
 
-## Requisitos do Produto
+## Estrutura
 
-O sistema foi projetado para atender aos seguintes pilares técnicos:
+| Pasta | Conteúdo |
+|---|---|
+| `daemon/` | *backend* em C: threads, *socket* Unix, dados do sistema |
+| `gui/` | interface GTK4 |
+| `comum/` | `protocolo.h`, o que os dois lados precisam combinar |
+| `systemd/` | modelo da *unit* de usuário do *daemon* |
+| `PROTOCOLO.md` | as mensagens trocadas entre interface e *daemon* |
 
-- **Daemon e `systemd`:** Execução contínua em segundo plano gerenciada como um serviço nativo do Linux.
-- **Concorrência:** Leitura simultânea e não bloqueante dos múltiplos sensores.
-- **IPC e Protocolo:** Comunicação entre processos/threads via fila de mensagens com controle de acesso por *mutex*.
-- **Interface:** Visualização clara das leituras em tempo real.
-- **Qualidade:** Tratamento de falhas e boas práticas de código.
-- **Construção e Documentação:** Automação de *build* e documentação técnica completa.
+## Dependências
 
+No Fedora Silverblue do laboratório, dentro de um toolbox:
 
-##Sensores Monitoradoss (Previsão)
+```bash
+$ toolbox enter
+⬢ $ sudo dnf install -y gcc make gtk4-devel
+```
 
-| Categoria | Sensor / Métrica | Descrição |
-| :--- | :--- | :--- |
-| **Hardware & Energia** | Temperatura da CPU | Monitoramento térmico do processador |
-| **Hardware & Energia** | Outras temperaturas | Sensores térmicos auxiliares do hardware |
-| **Hardware & Energia** | Velocidade de *Fan* | Rotação das ventoinhas (RPM) |
-| **Hardware & Energia** | Tensão da bateria | Voltagem e estado de alimentação |
-| **Ambiente & Movimento** | Sensor Hall | Detecção de campo magnético / estado de tampa |
-| **Ambiente & Movimento** | Sensor de luz ambiente | Nível de luminosidade externa |
-| **Ambiente & Movimento** | Acelerômetro, giroscópio e bússola | Orientação, aceleração e direção magnética |
-| **Localização** | GPS | Coordenadas geográficas e posicionamento |
+No Ubuntu: `sudo apt install build-essential libgtk-4-dev`.
 
+O *daemon* usa só a `libc` e as pthreads, porque roda **fora** do toolbox.
 
-## Arquitetura e Concorrência (A definir)
+## Compilação
 
-- **Modelo de Execução:** **1 processo dedicado por sensor** *(ou 1 processo principal com 1 thread por sensor)*.
-- **Comunicação (IPC):** As leituras são enviadas para uma **fila compartilhada** sincronizada com **`mutex`**, prevenindo condições de corrida (*race conditions*) durante a leitura e escrita simultânea.
+```bash
+⬢ $ make
+```
 
+## Instalação e uso
 
-### Instruções de compilação
+```bash
+⬢ $ make install                      # ~/.local/bin e ~/.config/systemd/user
+```
 
+Num terminal **fora** do toolbox (o toolbox não tem `systemd`):
 
+```bash
+$ systemctl --user daemon-reload
+$ systemctl --user start projetod
+$ systemctl --user status projetod
+$ journalctl --user -u projetod
+```
 
-### Instalação como Serviço (`systemd`)
+Teste rápido do protocolo:
 
+```bash
+$ nc -U $XDG_RUNTIME_DIR/projeto.sock
+PING
+OK PONG
+```
 
-### Execução da Interface
+A interface: `projeto-gui` (ou `gui/projeto-gui`).
 
+## Código de terceiros
 
-## Estrutura do Repositório
-
+<!-- TODO: cite aqui exemplos, trechos e bibliotecas usados. -->
