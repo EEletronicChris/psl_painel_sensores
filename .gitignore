@@ -32,6 +32,8 @@ vgcore.*
 .idea/
 compile_commands.json
 
+old/
+
 # ==========================================
 # Sistema e Ambiente
 # ==========================================
