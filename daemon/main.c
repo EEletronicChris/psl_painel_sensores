@@ -135,6 +135,16 @@ int main(void) {
     }
     fprintf(stderr, "projetod: escutando em %s\n", end.sun_path);
 
+    /* Inicia a coleta dos sensores */
+    SensorsCtx *sensors = sensors_criar(SENSORS_INTERVALO_PADRAO_MS);
+    if (!sensors || sensors_iniciar(sensors) != 0) {
+        fprintf(stderr, "psensoresd: falha ao iniciar coleta de sensores\n");
+        sensors_destruir(sensors);
+        close(srv);
+        unlink(end.sun_path);
+    return 1;
+    }
+
     while (!encerrar) {
         int con = accept(srv, NULL, NULL);
         if (con < 0) {
