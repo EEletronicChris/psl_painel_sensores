@@ -2,7 +2,7 @@
  *
  * O que ja funciona: cria o socket Unix, atende cada cliente numa thread,
  * responde PING e encerra de forma limpa com SIGTERM (systemctl stop) ou
- * Ctrl+C. Teste com:  nc -U $XDG_RUNTIME_DIR/projeto.sock
+ * Ctrl+C. Teste com:  nc -U $XDG_RUNTIME_DIR/sensor_hub.sock
  *
  * O que falta (o projeto de voces): os comandos do PROTOCOLO.md, as threads
  * de trabalho com dados compartilhados (R2) e esperar as threads de cliente
@@ -77,9 +77,7 @@ static int envia_tudo(int fd, const char *buf, size_t n) {
 
 
 
-/* =========================================================================
- * DEFINIÇÃO DE FUNÇÕES AUXILIARES
- * ========================================================================= */
+/* ==========================DEFINIÇÃO DE FUNÇÕES AUXILIARES==============================*/
  
  /* ==========================================
  * FUNÇÃO EXECUTADA POR CADA THREAD
