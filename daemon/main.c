@@ -80,6 +80,10 @@ static int envia_tudo(int fd, const char *buf, size_t n) {
 /* =========================================================================
  * DEFINIÇÃO DE FUNÇÕES AUXILIARES
  * ========================================================================= */
+ 
+ /* ==========================================
+ * FUNÇÃO EXECUTADA POR CADA THREAD
+ * ========================================== */
 static void *atende_cliente(void *arg);
 
 static int ja_rodando(const struct sockaddr_un *end);
@@ -211,53 +215,87 @@ static int ja_rodando(const struct sockaddr_un *end) {
  * encontramos um '\n' (linha completa).
  * ========================================================================= */
 static void *atende_cliente(void *arg) {
-    int fd = *(int *)arg;
-    free(arg);                       /* o int foi alocado no main: libera aqui */
+    // Fazemos o cast, copiamos o descritor do socket e...
+    int con = *(int *)arg;
+    // ...liberamos a memória alocada pelo main para evitar vazamento de memória.
+    free(arg);
+    
+    // Buffer persistente de acumulação: guarda bytes que chegaram do socket
+    // mas ainda não formaram uma linha completa (sem '\n').
     char buf[MAX_LINHA];
-    size_t usado = 0;                /* quantos bytes validos ha no buffer */
+    size_t usado = 0;   /* quantos bytes válidos há no buffer (início de buf) */
 
     for (;;) {
-        /* Le do socket para o final do buffer (nao sobrescreve o acumulado) */
-        ssize_t r = read(fd, buf + usado, sizeof buf - usado);
+        // Lê do socket para o FINAL da região já usada do buffer.
+        // Isso preserva os bytes da linha incompleta que ficaram da iteração anterior.
+        // Se o buffer está cheio (usado == sizeof buf), não lê nada e sai para a checagem de linha longa.
+        ssize_t r = read(con, buf + usado, sizeof buf - usado);
+        
         if (r == 0)
-            break;                   /* o cliente fechou a conexao */
+            break;   /* EOF: o cliente fechou a conexão → termina a thread */
+        
         if (r < 0) {
             if (errno == EINTR)
-                continue;
+                continue;   /* read foi interrompido por sinal; tenta de novo */
             perror("read");
-            break;
+            break;          /* erro real (ex: conexão resetada) → encerra */
         }
-        usado += (size_t)r;
+        
+        usado += (size_t)r;   /* agora há 'r' bytes novos válidos no buffer */
 
-        /* o socket e um fluxo: processa cada linha completa do buffer
-         * (podem ter chegado varias linhas de uma vez, ou uma linha
-         *  quebrada em varios read()) */
+        // O socket é um fluxo: neste buffer pode haver 0, 1 ou várias linhas completas.
+        // 'ini' aponta para o início da linha ainda não processada.
         char *ini = buf, *fim;
+        
+        // Procura '\n' dentro da região ainda válida (de 'ini' até buf+usado).
+        // (usado - (ini - buf)) = quantos bytes válidos restam a partir de 'ini'.
         while ((fim = memchr(ini, '\n', usado - (size_t)(ini - buf))) != NULL) {
-            *fim = '\0';             /* fecha a string no '\n' */
+            *fim = '\0';   /* corta a string exatamente no '\n' */
+            
+            // Aceita também "\r\n" (clientes Windows): se o byte anterior é '\r',
+            // também o zera, para que 'ini' seja uma linha "limpa".
             if (fim > ini && fim[-1] == '\r')
-                fim[-1] = '\0';      /* aceita tambem "\r\n" (clientes Windows) */
+                fim[-1] = '\0';
+            
+            // Gera a resposta específica do comando desta linha.
             char resp[MAX_LINHA];
-            /* sizeof resp - 1 reserva espaco para o '\n' que sera concatenado */
+            // sizeof resp - 1 reserva espaço para o '\n' que será concatenado abaixo.
             trata_comando(ini, resp, sizeof resp - 1);
-            strcat(resp, "\n");      /* protocolo: toda resposta termina com '\n' */
-            if (envia_tudo(fd, resp, strlen(resp)) < 0)
-                goto fim;            /* cliente sumiu: encerra a thread */
-            ini = fim + 1;           /* proxima linha comeca apos o '\n' */
+            
+            strcat(resp, "\n");   /* protocolo: toda resposta termina com '\n' */
+            
+            // Envia a resposta inteira. 'envia_tudo' é um wrapper que trata
+            // escritas parciais (write pode escrever menos que o pedido).
+            // ⚠️ Aqui deveria ser 'con', não 'fd' (provável bug de digitação).
+            if (envia_tudo(con, resp, strlen(resp)) < 0)
+                goto fim;   /* cliente sumiu (EPIPE/ECONNRESET) → encerra a thread */
+            
+            ini = fim + 1;   /* próxima linha começa logo após o '\n' processado */
         }
-
-        /* Move os bytes nao processados (linha incompleta) para o inicio */
+        
+        // Chegou aqui: não há mais '\n' na região processada.
+        // Os bytes restantes (de 'ini' até buf+usado) formam uma linha
+        // INCOMPLETA que precisa ser preservada para o próximo read().
+        //
+        // 1) Desconta os bytes já processados (do início até 'ini').
         usado -= (size_t)(ini - buf);
+        
+        // 2) Move os bytes restantes para o início do buffer.
+        //    Usamos memmove (e não memcpy) porque as regiões de origem e destino
+        //    se sobrepõem — memcpy tem comportamento indefinido nesse caso.
         memmove(buf, ini, usado);
-
-        /* Se o buffer encheu sem achar '\n', a linha e longa demais */
+        
+        // 3) Se o buffer encheu e ainda não há '\n', a linha é longa demais
+        //    (o cliente está mandando uma mensagem gigante sem terminador).
         if (usado == sizeof buf) {
             const char *e = "ERRO 2 linha longa demais\n";
-            envia_tudo(fd, e, strlen(e));
-            break;
+            envia_tudo(con, e, strlen(e));
+            break;   /* encerra a conexão para não continuar consumindo recursos */
         }
     }
 fim:
-    close(fd);                       /* sempre fecha o fd da conexao */
+    // Sempre fecha o fd da conexão (o descritor é "propriedade" desta thread).
+    // ⚠️ Aqui também deveria ser 'con', não 'fd'.
+    close(con);
     return NULL;
 }

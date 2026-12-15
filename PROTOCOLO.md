@@ -1,23 +1,23 @@
 # Protocolo — SensorHub
 
-Este arquivo descreve o protocolo de comunicação entre o **daemon** (`psensoresd`, em C) e a **interface GTK4**.
+Este arquivo descreve o protocolo de comunicação entre o **daemon** (`psensoresd`, em C) e a **interface GTK4**. As definições planejadas aqui serão/estão implementadas no arquivo de protoclo [`protocolo.h`](./comum/protocolo.h).
 
-**Versão do protocolo:** 1 (alpha)
 
 ## 1. Transporte
 
-- **Tipo de socket:** socket do domínio Unix, `SOCK_STREAM`.
-- **Caminho padrão:** `/run/sensorHub/sensorHub.sock`.
-- **Sobrescrita:** o caminho pode ser alterado pela variável de ambiente `SENSORHUB_SOCKET`.
+- **Tipo de socket:** socket do domínio Unix, `SOCK_STREAM`;
+- **Caminho padrão:** `$XDG_RUNTIME_DIR/sensor_hub.sock` (em geral /run/user/<UID>/sensor_hub.sock). Sem `XDG_RUNTIME_DIR`, usa `/tmp/sensor_hub.sock`;
+- **Sobrescrita:** o caminho pode ser alterado pela variável de ambiente `SENSORHUB_SOCKET`;
+- O *daemon* aceita vários clientes ao mesmo tempo; cada cliente tem a sua conexão e pode mandar comandos a qualquer momento.
 
 ## 2. Enquadramento
 
 - **Modelo de troca:** pedido-resposta, sempre iniciado pelo cliente. O servidor nunca envia dados sem ter recebido um pedido (não há avisos assíncronos).
 - **Início e fim da mensagem:** texto orientado a linhas terminadas em `\n`. O servidor aceita `\r\n` (descartando o `\r`), mas sempre responde apenas com `\n`. Linhas vazias são ignoradas sem resposta.
 - **Codificação:** UTF-8 (comandos e identificadores restritos a ASCII).
-- **Tamanho máximo:** 512 bytes por linha, incluindo o `\n`. Linhas maiores são descartadas integralmente até o próximo `\n` e geram erro `413`.
+- **Tamanho máximo:** 512 bytes por linha, incluindo o `\n`. Linhas maiores geram `ERRO 413 Linha maior que 512 bytes` e a conexão e fechada.
 - **Separação de campos:** espaços (conforme exemplos de comandos e respostas), sendo o último campo (`label`) texto livre até o fim da linha (podendo conter espaços). *(Nota: a especificação também menciona `;` na tabela de regras).*
-- **Comandos:** sensíveis a maiúsculas/minúsculas (sempre em `MAIÚSCULAS`).
+- **Comandos:** sempre em `MAIÚSCULAS`(o *daemon* diferencia maiúsculas e minúsculas).
 
 ### Identificadores, tipos e valores
 
@@ -35,10 +35,15 @@ Este arquivo descreve o protocolo de comunicação entre o **daemon** (`psensore
 
 Toda resposta inicia com uma linha de status:
 
-- **Sucesso (linha única):** `OK [campos...]`
-- **Sucesso (várias linhas):** a primeira linha informa a quantidade `<n>` de linhas seguintes (`OK <n>` ou `OK <n> <ts_ms>`). O cliente lê exatamente `<n>` linhas subsequentes; não existe linha terminadora.
-- **Erro:** `ERR <codigo> <mensagem>`, onde `<codigo>` é numérico para tratamento pelo cliente e `<mensagem>` é texto livre para humanos.
-- **Avisos espontâneos:** nenhum. O daemon nunca envia mensagens sem solicitação prévia e as respostas chegam na mesma ordem dos pedidos.
+| Forma | Significado |
+|---|---|
+| `OK [campos]` | sucesso |
+| `OK <n> [ts_ms]` seguido de `<n>` linhas `ITEM ...` | sucesso com uma lista |
+| `ERRO <código> <mensagem>` | falha; o código está na seção 5 |
+
+
+**Avisos espontâneos**: nenhum. O daemon nunca envia mensagens sem solicitação prévia e as respostas chegam na mesma ordem dos pedidos. 
+
 
 ## 4. Comandos
 
@@ -57,7 +62,7 @@ Toda resposta inicia com uma linha de status:
 |---|---|
 | `400` | Comando desconhecido ou sintaxe inválida |
 | `404` | `id` de sensor inexistente |
-| `413` | Linha maior que 512 bytes (a linha é descartada inteira) |
+| `413` | Linha maior que 512 bytes |
 | `422` | Argumento fora do intervalo ou com formato inválido |
 | `500` | Erro interno do daemon |
 | `503` | Daemon sobrecarregado (limite de clientes atingido) ou encerrando |
@@ -65,7 +70,7 @@ Toda resposta inicia com uma linha de status:
 ## 6. Exemplo de sessão
 
 ```console
-$ nc -U /run/sensorHub/sensorHub.sock
+$ nc -U $XDG_RUNTIME_DIR/sensor_hub.sock
 HELLO
 OK PSENSORES 1
 LIST

@@ -11,7 +11,7 @@
 #include <stdlib.h>
 
 #define NOME_SOCKET   "sensor_hub.sock"  // Nome do fd do socket Unix
-#define MAX_LINHA     512                    // bytes por mensagem, contando o '\n'
+#define MAX_LINHA     512                // bytes por mensagem, contando o '\n'
 
 /* Codigos de erro (ERRO <codigo> <mensagem>) -- ver PROTOCOLO.md */
 enum {
