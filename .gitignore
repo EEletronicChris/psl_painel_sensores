@@ -33,6 +33,8 @@ vgcore.*
 compile_commands.json
 
 old/
+daemon/main_old.c
+comum/protocolo_old.c
 
 # ==========================================
 # Sistema e Ambiente
