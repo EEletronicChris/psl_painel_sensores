@@ -74,7 +74,7 @@ int sensors_snapshot(SensorsCtx *ctx, SensorSnapshot *out_snap);
 void sensors_liberar_snapshot(SensorSnapshot *snap);
 
 /* Consulta um unico sensor por id sob mutex (comando GET <id>).
- * Retorna 0 em sucesso, -1 se nao encontrado (errno = ENOENT). */
+ * Retorna 0 em sucesso, -1 se nao encontrado (errno = ENOENT, Error NO ENtry). */
 int sensors_obter_um(SensorsCtx *ctx, const char *id,
                      SensorLeitura *out_leitura, int64_t *out_ts_ms);
 

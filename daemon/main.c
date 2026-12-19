@@ -21,6 +21,7 @@
 #include "../comum/protocolo.h"
 #include "sensors.h"
 
+
 /* =========================================================================
  * FLAG GLOBAL DE ENCERRAMENTO -> ativa tratamento do SIGTERM e SIGINT
  * -------------------------------------------------------------------------
@@ -39,52 +40,17 @@ static void evoque_handler(int sig) {
     encerrar = 1;                    /* so a flag: o laco principal faz o resto */
 }
 
-/* =========================================================================
- * TRATAMENTO DE COMANDO
- * -------------------------------------------------------------------------
- * Recebe uma linha JA sem o '\n' e preenche 'resp' com a resposta
- * (tambem sem '\n' -- quem adiciona o '\n' e o atende_cliente).
- * ========================================================================= */
-static void trata_comando(const char *linha, char *resp, size_t tam) {
-    if (strcmp(linha, "PING") == 0)
-        snprintf(resp, tam, "OK PONG");
-    /* TODO: os demais comandos do PROTOCOLO.md */
-    else
-        snprintf(resp, tam, "ERRO %d comando desconhecido", ERRO_COMANDO_DESCONHECIDO);
-}
-
-/* =========================================================================
- * ESCRITA COMPLETA NO SOCKET
- * -------------------------------------------------------------------------
- * write() pode escrever MENOS bytes do que foi pedido (escrita parcial).
- * Este laco garante que todos os 'n' bytes sejam efetivamente enviados.
- * Trata EINTR (sinal interrompeu a syscall) tentando de novo.
- * Retorna -1 em erro real, 0 em sucesso.
- * ========================================================================= */
-static int envia_tudo(int fd, const char *buf, size_t n) {
-    while (n > 0) {
-        ssize_t w = write(fd, buf, n);
-        if (w < 0) {
-            if (errno == EINTR)
-                continue;            /* sinal: tenta de novo */
-            return -1;               /* erro real */
-        }
-        buf += w;                    /* avança o ponteiro */
-        n -= (size_t)w;              /* desconta o que ja foi enviado */
-    }
-    return 0;
-}
-
-
-
 /* ==========================DEFINIÇÃO DE FUNÇÕES AUXILIARES==============================*/
  
+static int ja_rodando(const struct sockaddr_un *end);
+
+static int envia_tudo(int fd, const char *buf, size_t n);
+
  /* ==========================================
  * FUNÇÃO EXECUTADA POR CADA THREAD
  * ========================================== */
 static void *atende_cliente(void *arg);
 
-static int ja_rodando(const struct sockaddr_un *end);
 
 /* =========================================================================
  * MAIN
@@ -127,14 +93,13 @@ int main(void) {
         perror("bind");
         return 1;
     }
-    if (listen(srv, 8) < 0) {        /* fila de 8 conexoes pendentes */
+    if (listen(srv, MAX_CLIENTS) < 0) {        /* fila de 8 conexoes pendentes */
         perror("listen");
         return 1;
     }
     fprintf(stderr, "sensorsd: escutando em %s\n", end.sun_path);
 
 
-    //=======INICIO PARTE OBSCURA, PRECISA MELHOR ENTENDIMENTO========
     /* ---- 5. Inicia a coleta de sensores (thread de trabalho) ---- */
     SensorsCtx *sensors = sensors_criar(SENSORS_INTERVALO_PADRAO_MS);
     if (!sensors || sensors_iniciar(sensors) != 0) {
@@ -144,7 +109,7 @@ int main(void) {
         unlink(end.sun_path);
         return 1;
     }
-    //=======FIM PARTE OBSCURA, PRECISA MELHOR ENTENDIMENTO========
+
 
     /* ---- 6. Laco principal: aceita conexoes e cria uma thread por cliente ---- */
     while (!encerrar) {
@@ -155,17 +120,34 @@ int main(void) {
             perror("accept");
             continue;                /* erro transitorio: tenta de novo */
         }
-        /* Aloca o fd num int no heap para passar a thread (cada thread
+        /* Aloca o fd num int no heap para passar para a thread (cada thread
          * recebe seu proprio ponteiro -- nao podemos passar &con porque
          * 'con' e reutilizado a cada iteracao). */
         int *arg = malloc(sizeof *arg);
         if (arg == NULL) {
+            char resp[MAX_LINHA];
+            resposta_erro(resp, sizeof(resp), ERRO_DAEMON_SOBRECARGADO);
+            strcat(resp, "\n");
+            envia_tudo(con, resp, strlen(resp));
+            free(arg);
             close(con);
             continue;
         }
-        *arg = con;
+
+        *arg = con; 
         pthread_t t;
-        if (pthread_create(&t, NULL, atende_cliente, arg) != 0) {
+        // trata erro de sobrecarga do daemon (EAGAIN) e envia resposta de erro para o cliente
+        if(pthread_create(&t, NULL, atende_cliente, arg) == EAGAIN) {
+            char resp[MAX_LINHA];
+            resposta_erro(resp, sizeof(resp), ERRO_DAEMON_SOBRECARGADO);
+            strcat(resp, "\n");
+            envia_tudo(con, resp, strlen(resp));
+            free(arg);
+            close(con);
+            continue;
+        }
+
+        else if (pthread_create(&t, NULL, atende_cliente, arg) != 0) {
             fprintf(stderr, "sensorsd: pthread_create falhou\n");
             free(arg);
             close(con);
@@ -184,9 +166,7 @@ int main(void) {
     return 0;
 }
 
-/* =========================================================================
- * FUNÇÕES AUXILIARES
- * ========================================================================= */
+/* ============================FUNÇÕES AUXILIARES============================ */
 
 /* =========================================================================
  * VERIFICACAO DE INSTANCIA UNICA
@@ -203,6 +183,29 @@ static int ja_rodando(const struct sockaddr_un *end) {
     close(fd);
     return ok;
 }
+
+/* =========================================================================
+ * ESCRITA COMPLETA NO SOCKET
+ * -------------------------------------------------------------------------
+ * write() pode escrever MENOS bytes do que foi pedido (escrita parcial).
+ * Este laco garante que todos os 'n' bytes sejam efetivamente enviados.
+ * Trata EINTR (sinal interrompeu a syscall) tentando de novo.
+ * Retorna -1 em erro real, 0 em sucesso.
+ * ========================================================================= */
+static int envia_tudo(int fd, const char *buf, size_t n) {
+    while (n > 0) {
+        ssize_t w = write(fd, buf, n);
+        if (w < 0) {
+            if (errno == EINTR)
+                continue;            /* sinal: tenta de novo */
+            return -1;               /* erro real */
+        }
+        buf += w;                    /* avança o ponteiro */
+        n -= (size_t)w;              /* desconta o que ja foi enviado */
+    }
+    return 0;
+}
+
 
 /* =========================================================================
  * THREAD QUE ATENDE UM CLIENTE
@@ -223,11 +226,12 @@ static void *atende_cliente(void *arg) {
     char buf[MAX_LINHA];
     size_t usado = 0;   /* quantos bytes válidos há no buffer (início de buf) */
 
+    // laço externo: continua lendo do socket até o cliente fechar a conexão ou ocorrer erro.
     for (;;) {
-        // Lê do socket para o FINAL da região já usada do buffer.
+        // Lê do socket, mas apenas para a região ainda não usada do buffer.
         // Isso preserva os bytes da linha incompleta que ficaram da iteração anterior.
         // Se o buffer está cheio (usado == sizeof buf), não lê nada e sai para a checagem de linha longa.
-        ssize_t r = read(con, buf + usado, sizeof buf - usado);
+        ssize_t r = read(con, buf + usado, sizeof(buf) - usado);
         
         if (r == 0)
             break;   /* EOF: o cliente fechou a conexão → termina a thread */
@@ -242,11 +246,16 @@ static void *atende_cliente(void *arg) {
         usado += (size_t)r;   /* agora há 'r' bytes novos válidos no buffer */
 
         // O socket é um fluxo: neste buffer pode haver 0, 1 ou várias linhas completas.
-        // 'ini' aponta para o início da linha ainda não processada.
+        // 'ini' apontará para o início da linha ainda não processada.
+        // 'fim' apontará para o '\n' encontrado.
         char *ini = buf, *fim;
+        // string para guardar resposta específica do comando desta linha.
+        char resp[MAX_LINHA];
         
+        // laço interno: processa todas as linhas completas encontradas no buffer.
         // Procura '\n' dentro da região ainda válida (de 'ini' até buf+usado).
-        // (usado - (ini - buf)) = quantos bytes válidos restam a partir de 'ini'.
+        // ini - buf = bytes já lidos, então, (usado - (ini - buf)) = quantos bytes válidos 
+        // restam a partir de 'ini'.
         while ((fim = memchr(ini, '\n', usado - (size_t)(ini - buf))) != NULL) {
             *fim = '\0';   /* corta a string exatamente no '\n' */
             
@@ -255,16 +264,13 @@ static void *atende_cliente(void *arg) {
             if (fim > ini && fim[-1] == '\r')
                 fim[-1] = '\0';
             
-            // Gera a resposta específica do comando desta linha.
-            char resp[MAX_LINHA];
             // sizeof resp - 1 reserva espaço para o '\n' que será concatenado abaixo.
-            trata_comando(ini, resp, sizeof resp - 1);
+            trata_comando(ini, resp, sizeof(resp) - 1);
             
             strcat(resp, "\n");   /* protocolo: toda resposta termina com '\n' */
             
             // Envia a resposta inteira. 'envia_tudo' é um wrapper que trata
             // escritas parciais (write pode escrever menos que o pedido).
-            // ⚠️ Aqui deveria ser 'con', não 'fd' (provável bug de digitação).
             if (envia_tudo(con, resp, strlen(resp)) < 0)
                 goto fim;   /* cliente sumiu (EPIPE/ECONNRESET) → encerra a thread */
             
@@ -286,14 +292,13 @@ static void *atende_cliente(void *arg) {
         // 3) Se o buffer encheu e ainda não há '\n', a linha é longa demais
         //    (o cliente está mandando uma mensagem gigante sem terminador).
         if (usado == sizeof buf) {
-            const char *e = "ERRO 2 linha longa demais\n";
-            envia_tudo(con, e, strlen(e));
+            snprintf(resp, sizeof(resp), "ERRO %d linha longa demais\n", ERRO_LINHA_MUITO_LONGA);
+            envia_tudo(con, resp, strlen(resp));
             break;   /* encerra a conexão para não continuar consumindo recursos */
         }
     }
 fim:
     // Sempre fecha o fd da conexão (o descritor é "propriedade" desta thread).
-    // ⚠️ Aqui também deveria ser 'con', não 'fd'.
     close(con);
     return NULL;
 }

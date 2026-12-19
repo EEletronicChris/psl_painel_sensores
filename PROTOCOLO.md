@@ -15,7 +15,7 @@ Este arquivo descreve o protocolo de comunicação entre o **daemon** (`psensore
 - **Modelo de troca:** pedido-resposta, sempre iniciado pelo cliente. O servidor nunca envia dados sem ter recebido um pedido (não há avisos assíncronos).
 - **Início e fim da mensagem:** texto orientado a linhas terminadas em `\n`. O servidor aceita `\r\n` (descartando o `\r`), mas sempre responde apenas com `\n`. Linhas vazias são ignoradas sem resposta.
 - **Codificação:** UTF-8 (comandos e identificadores restritos a ASCII).
-- **Tamanho máximo:** 512 bytes por linha, incluindo o `\n`. Linhas maiores geram `ERRO 413 Linha maior que 512 bytes` e a conexão e fechada.
+- **Tamanho máximo:** 512 bytes por linha, incluindo o `\n`. Linhas maiores geram `ERRO 413 Linha maior que 512 bytes` e são descartadas integralmente até o próximo `\n`.
 - **Separação de campos:** espaços (conforme exemplos de comandos e respostas), sendo o último campo (`label`) texto livre até o fim da linha (podendo conter espaços). *(Nota: a especificação também menciona `;` na tabela de regras).*
 - **Comandos:** sempre em `MAIÚSCULAS`(o *daemon* diferencia maiúsculas e minúsculas).
 
@@ -49,7 +49,7 @@ Toda resposta inicia com uma linha de status:
 
 | Comando | Argumentos | Resposta de sucesso | Erros possíveis |
 |---|---|---|---|
-| `HELLO` | — | `OK PSENSORES 1` (identifica o servidor e a versão do protocolo) | `400`, `500`, `503` |
+| `HELLO` | — | `OK SENSORHUB 1` (identifica o servidor e a versão do protocolo) | `400`, `500`, `503` |
 | `LIST` | — | `OK <n>` seguido de `n` linhas:<br>`SENSOR <id> <tipo> <unidade> <label...>` | `400`, `500`, `503` |
 | `ALL` | — | `OK <n> <ts_ms>` seguido de `n` linhas:<br>`VAL <id> <valor>` (snapshot consistente via `CLOCK_REALTIME`) | `400`, `500`, `503` |
 | `GET` | `<id>` | `OK <id> <valor> <ts_ms>` | `400`, `404`, `500`, `503` |

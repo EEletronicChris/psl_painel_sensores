@@ -7,11 +7,11 @@
 #ifndef PROTOCOLO_H
 #define PROTOCOLO_H
 
-#include <stdio.h>
-#include <stdlib.h>
-
 #define NOME_SOCKET   "sensor_hub.sock"  // Nome do fd do socket Unix
+#define MAX_CLIENTS    8                // maximo de clientes simultaneos
 #define MAX_LINHA     512                // bytes por mensagem, contando o '\n'
+#define PROTOCOLO_V   "1"              // Versao do protocolo (para HELLO)
+#define MAX_TOKENS     2                 // maximo de argumentos por comando
 
 /* Codigos de erro (ERRO <codigo> <mensagem>) -- ver PROTOCOLO.md */
 enum {
@@ -22,6 +22,38 @@ enum {
     ERRO_INTERNO = 500,
     ERRO_DAEMON_SOBRECARGADO = 503
 };
+
+/* Tipos de comando*/
+typedef enum {
+    CMD_HELLO,
+    CMD_LIST,
+    CMD_ALL,
+    CMD_GET,
+    CMD_INTERVAL,
+    CMD_QUIT,
+    CMD_DESCONHECIDO
+} cmd_t;
+
+/* ------------------------Funções de consulta---------------------------- */
+
+/* =========================================================================
+ * TRATAMENTO DE COMANDO
+ * -------------------------------------------------------------------------
+ * Recebe uma linha JA sem o '\n' e preenche 'resp' com a resposta
+ * (tambem sem '\n' -- quem adiciona o '\n' e o atende_cliente).
+ * Retorna 0 para continuar a conexão; 1 para encerrar (QUIT)
+ * ========================================================================= */
+int trata_comando(char *linha, char *resp, size_t tam);
+
+/* =========================================================================
+ * FORMATA ERRO
+ * -------------------------------------------------------------------------
+ * Recebe um código de erro e preenche 'resp' com a mensagem correspondente.
+ * ========================================================================= */
+void resposta_erro(char *resp, size_t tam, int codigo);
+
+
+/* ------------------------Funções internas---------------------------- */
 
 /**
  * @brief Função auxiliar que constrói o caminho absoluto para o arquivo de socket de 
@@ -41,11 +73,44 @@ enum {
  * @param[out] buf Buffer de destino onde o caminho completo do socket será escrito.
  * @param[in]  tam Tamanho máximo do buffer buf (incluindo o terminador nulo).
  */
-static inline void caminho_socket(char *buf, size_t tam) {
-    const char *amb_var = getenv("XDG_RUNTIME_DIR");
-    // Se a variável de ambiente não estiver definida, utiliza /tmp como fallback
-    char *dir = amb_var ? amb_var : "/tmp";
-    snprintf(buf, tam, "%s/%s", dir, NOME_SOCKET);
-}
+static inline void caminho_socket(char *buf, size_t tam);
+
+/* =========================================================================
+ * PARSE DE COMANDO PARA INTEIRO
+ * -------------------------------------------------------------------------
+ * Recebe uma string e retorna o comando correspondente (enum cmd_t).
+ * ========================================================================= */
+static cmd_t parse_cmd(const char *s);
+
+/* =========================================================================
+ * TOKENIZACAO DE LINHA
+ * -------------------------------------------------------------------------
+ * Recebe uma linha e preenche o vetor tok com os 'tokens'(substrings), usando
+ * como delimitadores os caracteres ' ' e '\t'. Retorna o numero de tokens encontrados.
+ * A funcao strtok_r() é usada para permitir reentrancia e evitar problemas com
+ * chamadas concorrentes em threads.
+ * A funcao modifica a string original, substituindo os delimitadores por '\0'.
+ * ========================================================================= */
+static int tokeniza(char *linha, char *tok[], int max_tok);
+
+/* =========================================================================
+ * PARSE DE INTEIRO
+ * -------------------------------------------------------------------------
+ * Recebe uma string e tenta converter para long. Se sucesso, retorna 0 e coloca 
+ * o valor em *out. Se falha (string nao representa um inteiro valido), retorna -1.
+ * ========================================================================= */
+static int parse_int(const char *s, long *out);
+
+static void resposta_hello(char *resp, size_t tam);
+
+static int resposta_list(char *resp, size_t tam);
+
+static int resposta_all(char *resp, size_t tam);
+
+static int resposta_get(long id, char *resp, size_t tam);
+
+static int resposta_interval(char *resp, size_t tam, const long *ms);
+
+static int resposta_quit(char *resp, size_t tam);
 
 #endif

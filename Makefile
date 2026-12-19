@@ -21,8 +21,8 @@ GTK_LIBS   := $(shell pkg-config --libs gtk4)
 
 all: $(DAEMON) $(GUI)
 
-$(DAEMON): daemon/main.c comum/protocolo.h
-	$(CC) $(CFLAGS) -o $@ daemon/main.c -pthread
+$(DAEMON): daemon/main.c comum/protocolo.h comum/protocolo.c
+	$(CC) $(CFLAGS) -o $@ daemon/main.c comum/protocolo.c -pthread
 
 $(GUI): gui/main.c comum/protocolo.h
 	$(CC) $(CFLAGS) $(GTK_CFLAGS) -o $@ gui/main.c $(GTK_LIBS)
