@@ -3,7 +3,7 @@
 <!-- TODO: uma frase sobre o que o sistema faz, e os integrantes do grupo. -->
 O projeto consiste na elaboração de um programa que implementa um painel de monitoramento de sensores em ambiente Linux, executando em segundo plano como um serviço do sistema e exibindo métricas de hardware e ambiente em tempo real.
 
-**Integrantes:** Bruno Camargo, Bryan da Silveira, Nome 3
+**Integrantes:** Bruno Camargo, Brayan da Silveira, Christopher Costa
 
 ## Estrutura
 
