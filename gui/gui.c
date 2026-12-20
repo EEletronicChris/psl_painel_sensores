@@ -51,7 +51,7 @@ typedef struct {
     GThread *thread_ativa;  /* thread de E/S em andamento */
 } Painel;
 
-/* Pedido enviado para a thread de E/S e devolvido via g_idle_add (Lab 13 Ex. 6) */
+/* Pedido enviado para a thread de E/S e devolvido via g_idle_add */
 typedef struct {
     Painel *painel;
     gboolean precisa_lista;
@@ -63,20 +63,11 @@ typedef struct {
     size_t qtd_valores;
 } Pedido;
 
-/* ---------- Comunicacao com o daemon (roda na thread de E/S) ---------- */
+/* Comunicacao com o daemon (roda na thread de E/S) */
 
 static int enviar_cmd(int fd, const char *cmd) {
     size_t n = strlen(cmd);
-    while (n > 0) {
-        ssize_t w = write(fd, cmd, n);
-        if (w < 0) {
-            if (errno == EINTR) continue;
-            return -1;
-        }
-        cmd += w;
-        n -= (size_t)w;
-    }
-    return 0;
+    return (write(fd, cmd, n) == (ssize_t)n) ? 0 : -1;
 }
 
 static gboolean ler_linha(FILE *fp, char *buf, size_t tam) {
@@ -404,6 +395,8 @@ static gpointer thread_io(gpointer data) {
     return NULL;
 }
 
+// dispara consulta assíncrona ao daemon em uma thread separada
+// impede que a comunicação via socket congele o GTK
 static void iniciar_consulta(Painel *p) {
     if (p->encerrando || p->ocupado)
         return;
