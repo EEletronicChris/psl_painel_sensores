@@ -67,6 +67,8 @@ typedef struct {
 
 static int enviar_cmd(int fd, const char *cmd) {
     size_t n = strlen(cmd);
+
+    // testa se o que foi enviado possui o tamanho (n) esperado
     return (write(fd, cmd, n) == (ssize_t)n) ? 0 : -1;
 }
 
@@ -120,20 +122,16 @@ static void consultar_daemon(Pedido *ped) {
         snprintf(esperado, sizeof(esperado), "OK %s %s", PROTOCOLO_NOME, PROTOCOLO_V);
 
         linha[0] = '\0';
-        if (enviar_cmd(fd, "HELLO\n") < 0 || !ler_linha(fp, linha, sizeof(linha)) ||
-            strcmp(linha, esperado) != 0) {
-            ped->erro = g_strdup_printf("Falha no HELLO: %s",
-                                        linha[0] ? linha : "sem resposta");
+        if (enviar_cmd(fd, "HELLO\n") < 0 || !ler_linha(fp, linha, sizeof(linha)) || strcmp(linha, esperado) != 0) {
+            ped->erro = g_strdup_printf("Falha no HELLO: %s", linha[0] ? linha : "sem resposta");
             fclose(fp);
             return;
         }
 
         size_t qtd = 0;
         linha[0] = '\0';
-        if (enviar_cmd(fd, "LIST\n") < 0 || !ler_linha(fp, linha, sizeof(linha)) ||
-            sscanf(linha, "OK %zu", &qtd) != 1) {
-            ped->erro = g_strdup_printf("Falha no LIST: %s",
-                                        linha[0] ? linha : "sem resposta");
+        if (enviar_cmd(fd, "LIST\n") < 0 || !ler_linha(fp, linha, sizeof(linha)) || sscanf(linha, "OK %zu", &qtd) != 1) {
+            ped->erro = g_strdup_printf("Falha no LIST: %s", linha[0] ? linha : "sem resposta");
             fclose(fp);
             return;
         }
@@ -167,14 +165,12 @@ static void consultar_daemon(Pedido *ped) {
     /* 2) Leitura atual de todos os sensores (ALL) */
     size_t qtd = 0;
     linha[0] = '\0';
-    if (enviar_cmd(fd, "ALL\n") < 0 || !ler_linha(fp, linha, sizeof(linha)) ||
-        sscanf(linha, "OK %zu", &qtd) != 1) {
-        ped->erro = g_strdup_printf("Falha no ALL: %s",
-                                    linha[0] ? linha : "sem resposta");
+    if (enviar_cmd(fd, "ALL\n") < 0 || !ler_linha(fp, linha, sizeof(linha)) || sscanf(linha, "OK %zu", &qtd) != 1) {
+        ped->erro = g_strdup_printf("Falha no ALL: %s", linha[0] ? linha : "sem resposta");
         fclose(fp);
         return;
     }
-
+    // a partir da resposta "OK <qtd>" aloca ped->valores.
     if (qtd > 0) {
         ped->valores = calloc(qtd, sizeof(*ped->valores));
         if (!ped->valores) {
@@ -202,7 +198,7 @@ static void consultar_daemon(Pedido *ped) {
     fclose(fp); /* tambem fecha o fd */
 }
 
-/* ---------- Formatacao e montagem da grade (thread principal) ---------- */
+/*  Formatacao e montagem da grade (thread principal)  */
 
 static void definir_classe(GtkWidget *w, const char *classe) {
     gtk_widget_remove_css_class(w, "ok");
@@ -334,7 +330,7 @@ static void reconstruir_grade(Painel *p, const SensorMeta *lista, size_t qtd) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(p->scroll), grade);
 }
 
-/* ---------- Laco de eventos + thread de E/S ---------- */
+/*  Laco de eventos + thread de E/S  */
 
 static gboolean ao_responder(gpointer data) {
     Pedido *ped = data;
