@@ -124,7 +124,8 @@ static void consultar_daemon(Pedido *ped) {
             strcmp(linha, esperado) != 0) {
             ped->erro = g_strdup_printf("Falha no HELLO: %s",
                                         linha[0] ? linha : "sem resposta");
-            goto fim;
+            fclose(fp);
+            return;
         }
 
         size_t qtd = 0;
@@ -133,19 +134,22 @@ static void consultar_daemon(Pedido *ped) {
             sscanf(linha, "OK %zu", &qtd) != 1) {
             ped->erro = g_strdup_printf("Falha no LIST: %s",
                                         linha[0] ? linha : "sem resposta");
-            goto fim;
+            fclose(fp);
+            return;
         }
 
         if (qtd > 0) {
             ped->lista = calloc(qtd, sizeof(*ped->lista));
             if (!ped->lista) {
                 ped->erro = g_strdup("Sem memória para sensores");
-                goto fim;
+                fclose(fp);
+                return;
             }
             for (size_t i = 0; i < qtd; i++) {
                 if (!ler_linha(fp, linha, sizeof(linha))) {
                     ped->erro = g_strdup("Resposta LIST incompleta");
-                    goto fim;
+                    fclose(fp);
+                    return;
                 }
                 const char *p = (strncmp(linha, "SENSOR ", 7) == 0) ? linha + 7 : linha;
                 SensorMeta *s = &ped->lista[ped->qtd_lista];
@@ -167,19 +171,22 @@ static void consultar_daemon(Pedido *ped) {
         sscanf(linha, "OK %zu", &qtd) != 1) {
         ped->erro = g_strdup_printf("Falha no ALL: %s",
                                     linha[0] ? linha : "sem resposta");
-        goto fim;
+        fclose(fp);
+        return;
     }
 
     if (qtd > 0) {
         ped->valores = calloc(qtd, sizeof(*ped->valores));
         if (!ped->valores) {
             ped->erro = g_strdup("Sem memória para leituras");
-            goto fim;
+            fclose(fp);
+            return;
         }
         for (size_t i = 0; i < qtd; i++) {
             if (!ler_linha(fp, linha, sizeof(linha))) {
                 ped->erro = g_strdup("Resposta ALL incompleta");
-                goto fim;
+                fclose(fp);
+                return;
             }
             const char *p = (strncmp(linha, "VAL ", 4) == 0) ? linha + 4 : linha;
             SensorValor *v = &ped->valores[ped->qtd_valores];
@@ -192,8 +199,6 @@ static void consultar_daemon(Pedido *ped) {
         (void)ler_linha(fp, linha, sizeof(linha));
 
     ped->sucesso = TRUE;
-
-fim:
     fclose(fp); /* tambem fecha o fd */
 }
 
