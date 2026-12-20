@@ -24,8 +24,8 @@ all: $(DAEMON) $(GUI)
 $(DAEMON): daemon/main.c comum/protocolo.h comum/protocolo.c
 	$(CC) $(CFLAGS) -o $@ daemon/main.c comum/protocolo.c -pthread
 
-$(GUI): gui/main.c comum/protocolo.h
-	$(CC) $(CFLAGS) $(GTK_CFLAGS) -o $@ gui/main.c $(GTK_LIBS)
+$(GUI): gui/gui.c comum/protocolo.h comum/protocolo.c
+	$(CC) $(CFLAGS) $(GTK_CFLAGS) -o $@ gui/gui.c comum/protocolo.c $(GTK_LIBS)
 
 install: all
 	install -D -m 755 $(DAEMON) $(BINDIR)/projetod

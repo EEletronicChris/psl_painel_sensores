@@ -18,3 +18,17 @@ target_include_directories(sensorhub PRIVATE
 
 target_compile_options(sensorhub PRIVATE -Wall -Wextra -g)
 target_link_libraries(sensorhub PRIVATE Threads::Threads)
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GTK4 REQUIRED gtk4)
+
+add_executable(sensorhub-gui
+                gui/gui.c
+                comum/protocolo.c)
+
+target_include_directories(sensorhub-gui PRIVATE
+                                    comum
+                                    ${GTK4_INCLUDE_DIRS})
+
+target_compile_options(sensorhub-gui PRIVATE -Wall -Wextra -g ${GTK4_CFLAGS_OTHER})
+target_link_libraries(sensorhub-gui PRIVATE ${GTK4_LIBRARIES})

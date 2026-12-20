@@ -11,11 +11,10 @@
 #include <unistd.h>
 #include <gtk/gtk.h>
 
-// gcc -Wall -Wextra -o painel_sensores painel_sensores.c $(pkg-config --cflags --libs gtk4)
+#include "../comum/protocolo.h"
 
-/* Constantes combinadas em PROTOCOLO.md e comum/protocolo.h */
-#define NOME_SOCKET    "sensor_hub.sock"
-#define MAX_LINHA      512
+// gcc -Wall -Wextra -o gui gui.c ../comum/protocolo.c $(pkg-config --cflags --libs gtk4)
+
 #define INTERVALO_MS   1000
 
 // define uma classe "cabecalho" para aplicar o estilo
@@ -66,16 +65,6 @@ typedef struct {
 
 /* ---------- Comunicacao com o daemon (roda na thread de E/S) ---------- */
 
-static void caminho_socket_gui(char *buf, size_t tam) {
-    const char *env = getenv("SENSORHUB_SOCKET");
-    if (env && env[0] != '\0') {
-        snprintf(buf, tam, "%s", env);
-        return;
-    }
-    const char *dir = getenv("XDG_RUNTIME_DIR");
-    snprintf(buf, tam, "%s/%s", (dir && dir[0]) ? dir : "/tmp", NOME_SOCKET);
-}
-
 static int enviar_cmd(int fd, const char *cmd) {
     size_t n = strlen(cmd);
     while (n > 0) {
@@ -98,6 +87,7 @@ static gboolean ler_linha(FILE *fp, char *buf, size_t tam) {
         if (len > 0)
             return TRUE;
     }
+    buf[0] = '\0';
     return FALSE;
 }
 
@@ -105,7 +95,7 @@ static void consultar_daemon(Pedido *ped) {
     struct sockaddr_un end;
     memset(&end, 0, sizeof(end));
     end.sun_family = AF_UNIX;
-    caminho_socket_gui(end.sun_path, sizeof(end.sun_path));
+    caminho_socket(end.sun_path, sizeof(end.sun_path));
 
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) {
@@ -135,16 +125,23 @@ static void consultar_daemon(Pedido *ped) {
 
     /* 1) Se ainda nao temos os sensores, faz HELLO e LIST */
     if (ped->precisa_lista) {
+        char esperado[64];
+        snprintf(esperado, sizeof(esperado), "OK %s %s", PROTOCOLO_NOME, PROTOCOLO_V);
+
+        linha[0] = '\0';
         if (enviar_cmd(fd, "HELLO\n") < 0 || !ler_linha(fp, linha, sizeof(linha)) ||
-            strncmp(linha, "OK", 2) != 0) {
-            ped->erro = g_strdup("Falha no comando HELLO");
+            strcmp(linha, esperado) != 0) {
+            ped->erro = g_strdup_printf("Falha no HELLO: %s",
+                                        linha[0] ? linha : "sem resposta");
             goto fim;
         }
 
         size_t qtd = 0;
+        linha[0] = '\0';
         if (enviar_cmd(fd, "LIST\n") < 0 || !ler_linha(fp, linha, sizeof(linha)) ||
             sscanf(linha, "OK %zu", &qtd) != 1) {
-            ped->erro = g_strdup("Falha no comando LIST");
+            ped->erro = g_strdup_printf("Falha no LIST: %s",
+                                        linha[0] ? linha : "sem resposta");
             goto fim;
         }
 
@@ -174,9 +171,11 @@ static void consultar_daemon(Pedido *ped) {
 
     /* 2) Leitura atual de todos os sensores (ALL) */
     size_t qtd = 0;
+    linha[0] = '\0';
     if (enviar_cmd(fd, "ALL\n") < 0 || !ler_linha(fp, linha, sizeof(linha)) ||
         sscanf(linha, "OK %zu", &qtd) != 1) {
-        ped->erro = g_strdup("Falha no comando ALL");
+        ped->erro = g_strdup_printf("Falha no ALL: %s",
+                                    linha[0] ? linha : "sem resposta");
         goto fim;
     }
 
