@@ -41,21 +41,29 @@ static void evoque_handler(int sig) {
 }
 
 /* ==========================DECLARACAO DAS AUXILIARES======================== */
+
+/* Verifica se o daemon ja esta em execucao. Recebe o endereco do socket */
 static int   ja_rodando(const struct sockaddr_un *end);
+/* Envia todos os bytes de um buffer para um descritor de arquivo */
 static int   envia_tudo(int fd, const char *buf, size_t n);
+/* Recusa uma conexao de cliente */
 static void  recusa_cliente(int con, int codigo);
+/* Processa uma linha de comando recebida de um cliente */
 static int   processa_linha(int con, SensorsCtx *ctx, char *linha);
+
+/*---------Thread que atende um cliente---------*/
 static void *atende_cliente(void *arg);
 
 /* =========================================================================
  * MAIN
  * ========================================================================= */
 int main(void) {
-    /* ---- 1. Endereco do socket Unix ---- */
+    /* ---- 1. Monta o endereco do socket Unix (familia + caminho) ---- */
     struct sockaddr_un end = { .sun_family = AF_UNIX };
+    // Obtem o caminho do socket usando a função auxiliar definida em protocolo.h
     caminho_socket(end.sun_path, sizeof(end.sun_path));
 
-    /* ---- 2. Instancia unica ---- */
+    /* ---- 2. Testa instancia unica ---- */
     if (ja_rodando(&end)) {
         fprintf(stderr, "sensorsd: ja existe um daemon em %s\n", end.sun_path);
         return 1;
@@ -64,22 +72,27 @@ int main(void) {
 
     /* ---- 3. Sinais ----
      * a) handler que so liga a flag (SEM SA_RESTART).
-     * b) SIGTERM/SIGINT BLOQUEADOS em todas as threads.
-     *    Um sinal dirigido ao processo pode ser entregue a QUALQUER thread que
-     *    nao o bloqueie (inclusive a coletora ou uma de cliente). Se isso
-     *    acontecer, a thread principal nunca acorda e o daemon nao encerra.
-     *    Bloqueando ANTES de criar qualquer thread, todas herdam a mascara; so
-     *    a principal a libera, e apenas dentro do ppoll() (ver laco abaixo). */
+     */
     struct sigaction sa = { .sa_handler = evoque_handler };
     sigemptyset(&sa.sa_mask);
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
-    signal(SIGPIPE, SIG_IGN);        /* cliente sumiu: write() devolve EPIPE */
+    /* SIGPIPE: se o cliente sumir no meio de um write(), em vez de matar
+     * o processo com SIGPIPE, queremos receber EPIPE e tratar como erro. */
+    signal(SIGPIPE, SIG_IGN);
 
+    /* b) SIGTERM/SIGINT BLOQUEADOS em todas as threads.
+     *    Um sinal dirigido ao processo pode ser entregue a QUALQUER thread que
+     *    nao o bloqueie (inclusive a coletora ou uma de cliente). Se isso
+     *    acontecer, a thread principal nunca acorda e o daemon nao encerra.
+     *    Bloqueando ANTES de criar qualquer thread, todas herdam a mascara; so
+     *    a principal a libera, e apenas dentro do ppoll() (ver laco abaixo).
+     */
     sigset_t bloqueados, originais;
     sigemptyset(&bloqueados);
     sigaddset(&bloqueados, SIGTERM);
     sigaddset(&bloqueados, SIGINT);
+    // bloqueia sinais para as threads filhas herdarem
     pthread_sigmask(SIG_BLOCK, &bloqueados, &originais);
 
     /* ---- 4. Socket servidor ---- */
@@ -93,7 +106,7 @@ int main(void) {
         close(srv);
         return 1;
     }
-    if (listen(srv, MAX_CLIENTS) < 0) {
+    if (listen(srv, MAX_CLIENTS) < 0) { /* fila de 8 conexoes pendentes */
         perror("listen");
         close(srv);
         unlink(end.sun_path);
@@ -127,8 +140,8 @@ int main(void) {
         int con = accept(srv, NULL, NULL);
         if (con < 0) {
             if (errno != EINTR)
-                perror("accept");
-            continue;
+                perror("accept");   /* erro transitorio: tenta de novo */
+            continue;               /* sinal: o while testa a flag */
         }
 
         ClienteArg *arg = malloc(sizeof *arg);
@@ -141,9 +154,10 @@ int main(void) {
 
         /* UMA unica chamada: pthread_create devolve 0 ou o numero do erro. */
         pthread_t t;
+        // rc: return code
         int rc = pthread_create(&t, NULL, atende_cliente, arg);
         if (rc != 0) {
-            fprintf(stderr, "sensorsd: pthread_create: %s\n", strerror(rc));
+            fprintf(stderr, "sensorhubd: pthread_create: %s\n", strerror(rc));
             free(arg);
             recusa_cliente(con, rc == EAGAIN ? ERRO_DAEMON_SOBRECARGADO
                                              : ERRO_INTERNO);
@@ -153,7 +167,7 @@ int main(void) {
     }
 
     /* ---- 7. Encerramento ---- */
-    fprintf(stderr, "sensorsd: encerrando\n");
+    fprintf(stderr, "sensorhubd: encerrando\n");
     close(srv);
     unlink(end.sun_path);
     /* TODO (R1): antes de destruir, acordar e dar join nas threads de cliente.
@@ -175,17 +189,18 @@ static int ja_rodando(const struct sockaddr_un *end) {
 }
 
 /* write() pode escrever MENOS do que o pedido: laco ate enviar tudo.
+ * Trata EINTR (sinal interrompeu a syscall) tentando de novo.
  * Retorna 0 em sucesso, -1 em erro real. */
 static int envia_tudo(int fd, const char *buf, size_t n) {
     while (n > 0) {
         ssize_t w = write(fd, buf, n);
         if (w < 0) {
             if (errno == EINTR)
-                continue;
-            return -1;
+                continue;           /* sinal: tenta de novo */
+            return -1;              /* erro real */
         }
-        buf += w;
-        n -= (size_t)w;
+        buf += w;                   /* avança o ponteiro */
+        n -= (size_t)w;             /* desconta o que ja foi enviado */
     }
     return 0;
 }
@@ -209,77 +224,120 @@ static void recusa_cliente(int con, int codigo) {
 static int processa_linha(int con, SensorsCtx *ctx, char *linha) {
     char *resp = NULL;
     size_t len = 0;
+    /* cria um FILE* que escreve num buffer de memoria. O buffer cresce sozinho dinamicamente, 
+     * enquanto que len é atualizado conforme os handlers escrevem, e a resposta inteira sai 
+     * num unico envia_tudo().
+     */
     FILE *m = open_memstream(&resp, &len);
 
     if (m == NULL) {
-        char e[MAX_LINHA];
-        resposta_erro(e, sizeof e, ERRO_INTERNO);
-        return envia_tudo(con, e, strlen(e)) < 0 ? -1 : 0;
+        char erro[MAX_LINHA];
+        resposta_erro(erro, sizeof erro, ERRO_INTERNO);
+        // Se -1, erro de E/S: cliente sumiu (EPIPE/ECONNRESET) → encerra a thread
+        return envia_tudo(con, erro, strlen(erro)) < 0 ? -1 : 0;
     }
 
+    // classifica e executa o comando, escrevendo a resposta no stream de memoria 'm'.
     int quit = trata_comando(ctx, linha, m);
     fclose(m);                       /* fecha e finaliza 'resp' e 'len' */
 
     int rc = 0;
     if (resp == NULL) {
-        char e[MAX_LINHA];
-        resposta_erro(e, sizeof e, ERRO_INTERNO);
-        rc = envia_tudo(con, e, strlen(e));
+        char erro[MAX_LINHA];
+        resposta_erro(erro, sizeof erro, ERRO_INTERNO);
+        rc = envia_tudo(con, erro, strlen(erro));
     } else {
         rc = envia_tudo(con, resp, len);     /* len == 0 (linha vazia): no-op */
     }
     free(resp);
+    // retorna 1 = QUIT, -1 = cliente sumiu, 0 = continua
     return rc < 0 ? -1 : quit;
 }
 
 /* =========================================================================
- * THREAD QUE ATENDE UM CLIENTE
+ * THREAD QUE ATENDE UM CLIENTE -> ENQUADRAMENTO -> parsing -> resposta
  * -------------------------------------------------------------------------
  * O socket Unix e um FLUXO: acumulamos bytes num buffer e so processamos
  * quando ha um '\n' (linha completa).
  * ========================================================================= */
-static void *atende_cliente(void *p) {
-    ClienteArg a = *(ClienteArg *)p;     /* copia fd e ctx ... */
-    free(p);                             /* ... e libera o argumento do heap */
+static void *atende_cliente(void *arg) {
+    ClienteArg a = *(ClienteArg *)arg;     /* copia fd e ctx ... */
+    free(arg);                             /* ... e libera o argumento do heap para main reciclar */
     int con = a.fd;
 
+    /* Buffer persistente de acumulação: guarda bytes que chegaram do socket
+     * mas ainda não formaram uma linha completa (sem '\n').
+     */
     char buf[MAX_LINHA];
-    size_t usado = 0;                    /* bytes validos no inicio de buf */
-    int descartando = 0;                 /* 1 = ignorando o resto de uma linha longa */
+    size_t usado = 0;                    /* quantos bytes válidos há no buffer (início de buf) */
+    int descartar = 0;                   /* flag descartar = 1, descarta o resto de uma linha longa */
 
+    // laço externo: continua lendo do socket até o cliente fechar a conexão ou ocorrer erro.
     for (;;) {
-        ssize_t r = read(con, buf + usado, sizeof(buf) - usado);
-        if (r == 0)
-            break;                       /* EOF: cliente fechou */
-        if (r < 0) {
-            if (errno == EINTR)
-                continue;
-            perror("read");
-            break;
-        }
-        usado += (size_t)r;
+        /* Lê do socket para a região ainda não usada do buffer.
+         * Isso preserva os bytes da linha incompleta que ficaram da iteração anterior.
+         * Se o buffer está cheio (usado == sizeof buf), não lê nada e sai para a checagem de linha longa.
+         */
+        ssize_t novos_bytes = read(con, buf + usado, sizeof(buf) - usado);
 
-        /* Estamos no meio de uma linha longa demais (ja respondemos 413):
-         * joga fora tudo ate o proximo '\n' e retoma o fluxo normal depois. */
-        if (descartando) {
-            char *nl = memchr(buf, '\n', usado);
-            if (nl == NULL) {            /* ainda nao terminou: descarta e le mais */
+        // Caso o cliente feche a conexão, read() retorna 0 (EOF): encerra a thread.
+        if (novos_bytes == 0)
+            break;                       
+        
+        // Caso ocorra um erro de leitura.
+        if (novos_bytes < 0) {
+            if (errno == EINTR)
+                continue;       /* read foi interrompido por sinal: tenta de novo */
+            perror("read");
+            break;              /* erro real (ex: conexão resetada): termina a thread */
+        }
+
+        usado += (size_t)novos_bytes; /* agora há 'novos_bytes' válidos no buffer */
+
+        // Caso linha longa demais persistente(decartar = 1 e ja respondemos 413).
+        if (descartar) {
+            // procura o '\n' no buffer até 'usado' bytes. 
+            char *primeira_ocorrencia = memchr(buf, '\n', usado);
+            // Se nao achar, descarta tudo e le mais.
+            if (primeira_ocorrencia == NULL) {
                 usado = 0;
                 continue;
             }
-            usado -= (size_t)(nl + 1 - buf);
-            memmove(buf, nl + 1, usado);
-            descartando = 0;
+
+            // +1 para descartar o '\n'.
+            primeira_ocorrencia+= 1;
+            usado -= (size_t)(primeira_ocorrencia - buf);
+            // Move o restante('usado' bytes) para o inicio do buffer.
+            memmove(buf, primeira_ocorrencia, usado);
+            descartar = 0;
         }
 
+        /* O socket é um fluxo: neste buffer pode haver 0, 1 ou várias linhas completas.
+         * 'ini' apontará para o início da linha ainda não processada.
+         * 'fim' apontará para o '\n' encontrado.
+         */
         char *ini = buf, *fim;
-        while ((fim = memchr(ini, '\n', usado - (size_t)(ini - buf))) != NULL) {
-            *fim = '\0';
+
+        // laço interno: processa todas as linhas completas encontradas no buffer.
+        for (;;) {
+        /*  Procura '\n' dentro da região ainda válida (de 'ini' até buf+usado).
+         * ini - buf = bytes já lidos, então, (usado - (ini - buf)) = quantos bytes válidos 
+         * restam a partir de 'ini'.
+         */
+            fim = memchr(ini, '\n', usado - (size_t)(ini - buf));
+            if (fim == NULL)
+                break;
+            *fim = '\0';    /* corta a string exatamente no '\n' */
+
+            // Aceita também "\r\n" (clientes Windows): se o byte anterior é '\r',
+            // também o zera, para que 'ini' seja uma linha "limpa".
             if (fim > ini && fim[-1] == '\r')    /* aceita "\r\n" */
                 fim[-1] = '\0';
 
-            int st = processa_linha(con, a.sensors, ini);
-            if (st != 0)                 /* 1 = QUIT, -1 = cliente sumiu */
+            // Processa a linha completa e envia a resposta ao cliente.
+            // Retorna 0 = continua, 1 = cliente pediu QUIT, -1 = erro de E/S.
+            int situacao = processa_linha(con, a.sensors, ini);
+            if (situacao != 0)                 /* 1 = QUIT, -1 = cliente sumiu */
                 goto sair;
 
             ini = fim + 1;
@@ -300,7 +358,7 @@ static void *atende_cliente(void *p) {
             if (envia_tudo(con, e, strlen(e)) < 0)
                 break;
             usado = 0;
-            descartando = 1;
+            descartar = 1;
         }
     }
 sair:

@@ -1,6 +1,6 @@
 # Protocolo — SensorHub
 
-Este arquivo descreve o protocolo de comunicação entre o **daemon** (`psensoresd`, em C) e a **interface GTK4**. As definições planejadas aqui serão/estão implementadas no arquivo de protoclo [`protocolo.h`](./comum/protocolo.h).
+Este arquivo descreve o protocolo de comunicação entre o **daemon** (`sensorhubd`, em C) e a **interface GTK4**. As definições planejadas aqui serão/estão implementadas no arquivo de protoclo [`protocolo.h`](./comum/protocolo.h).
 
 
 ## 1. Transporte
@@ -72,7 +72,7 @@ Toda resposta inicia com uma linha de status:
 ```console
 $ nc -U $XDG_RUNTIME_DIR/sensor_hub.sock
 HELLO
-OK PSENSORES 1
+OK SENSORHUB 1
 LIST
 OK 5
 SENSOR thermal.zone0 temp mC acpitz
