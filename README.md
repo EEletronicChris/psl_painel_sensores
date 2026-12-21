@@ -1,44 +1,115 @@
 # Projeto SensorHub
 
-<!-- TODO: uma frase sobre o que o sistema faz, e os integrantes do grupo. -->
-O projeto consiste na elaboração de um programa que implementa um painel de monitoramento de sensores em ambiente Linux, executando em segundo plano como um serviço do sistema e exibindo métricas de hardware e ambiente em tempo real.
+O **SensorHub** é um painel de monitoramento de sensores para ambiente Linux composto por um *daemon* em C que coleta métricas de hardware em segundo plano (executando como serviço do `systemd`) e uma interface gráfica em GTK4 para visualização em tempo real.
 
 **Integrantes:** Bruno Camargo, Brayan da Silveira, Christopher Costa
 
-## Estrutura
+---
 
-| Pasta | Conteúdo |
+## Visão geral da arquitetura
+
+- **Coleta e estado compartilhado (`daemon/sensors.*`):** descobre dinamicamente sensores em `/sys/class/thermal/thermal_zone*`, `/sys/class/hwmon/hwmon*` e `/sys/class/power_supply/BAT*` na inicialização (tolerando sensores ausentes em máquinas virtuais). Uma *thread* coletora atualiza periodicamente o estado protegido por `pthread_mutex_t`, expondo *snapshots* consistentes e período configurável (`100` a `60000` ms, padrão `1000` ms).
+- **Servidor e protocolo (`daemon/main.c`, `daemon/comandos.*`):** escuta em um *socket* Unix (`SOCK_STREAM`) com uma *thread* por cliente (até 8 clientes simultâneos), controle de instância única, descarte seguro de linhas maiores que 512 bytes (`413`) e encerramento limpo via `SIGTERM`/`SIGINT` usando `ppoll()` e `pthread_sigmask()`.
+- **Interface gráfica (`gui/gui.c`):** aplicação GTK4 (*Painel de Sensores*) que se comunica com o *daemon* em uma *thread* de E/S dedicada (`GThread`) e atualiza a tela pelo laço principal (`g_idle_add`), evitando travamentos da interface. Exibe medições formatadas (°C, RPM, V, %, W, Wh e estado da bateria), indicadores de estado e controles de pausa e atualização manual.
+
+---
+
+## Estrutura do projeto
+
+| Caminho | Conteúdo |
 |---|---|
-| `daemon/` | *backend* em C: threads, *socket* Unix, dados do sistema |
-| `gui/` | interface GTK4 |
-| `comum/` | `protocolo.h`, o que os dois lados precisam combinar |
-| `systemd/` | modelo da *unit* de usuário do *daemon* |
-| `PROTOCOLO.md` | as mensagens trocadas entre interface e *daemon* |
+| `CMakeLists.txt` | Configuração de compilação dos alvos `sensorhub` e `sensorhub-gui` |
+| `daemon/` | *Backend* em C: `main.c` (*socket* Unix e *threads* de cliente), `sensors.h`/`sensors.c` (coleta em `/sys` e *snapshots*) e `comandos.h`/`comandos.c` (interpretador do protocolo) |
+| `gui/` | `gui.c`: interface gráfica em GTK4 |
+| `comum/` | `protocolo.h`/`protocolo.c`: constantes, códigos de erro e resolução do caminho do *socket* compartilhados entre *daemon* e GUI |
+| `systemd/` | Arquivo de unidade de usuário (`sensorhub.service`) para o `systemd` |
+| `PROTOCOLO.md` | Especificação completa das mensagens trocadas entre interface e *daemon* |
+
+---
 
 ## Dependências
 
-No Fedora Silverblue do laboratório, dentro de um toolbox:
+O *daemon* (`sensorhub`) depende apenas da `libc` e de `pthreads`. A interface gráfica (`sensorhub-gui`) requer `GTK4` e `pkg-config`.
+
+### Ubuntu / Debian
 
 ```bash
-$ toolbox enter
-⬢ $ sudo dnf install -y gcc make gtk4-devel
+sudo apt update
+sudo apt install -y build-essential cmake pkg-config libgtk-4-dev netcat-openbsd
 ```
 
-No Ubuntu: `sudo apt install build-essential libgtk-4-dev`.
+### Fedora Silverblue (dentro do *toolbox*)
 
-O *daemon* usa só a `libc` e as pthreads, porque roda **fora** do toolbox.
+```bash
+toolbox enter
+sudo dnf install -y gcc cmake pkgconf-pkg-config gtk4-devel nmap-ncat
+```
+
+---
 
 ## Compilação
 
-```bash
-⬢ $ make
-```
-
-## Instalação e uso
+Para compilar tanto o *daemon* como o *cliente* de forma automática, execute o seguinte script:
 
 ```bash
-⬢ $ make install                      # ~/.local/bin e ~/.config/systemd/user
+./build.sh
 ```
+
+Para compilar passo a passo, realize as instruções abaixo:
+
+Na raiz do projeto, configure e compile usando o CMake:
+
+```bash
+cmake -S . -B build
+cmake --build build -j$(nproc)
+```
+
+Os executáveis gerados ficarão em:
+
+- `build/sensorhub` (*daemon*)
+- `build/sensorhub-gui` (interface GTK4)
+
+Para compilar apenas o *daemon* ou apenas a interface:
+
+```bash
+cmake --build build --target sensorhub
+cmake --build build --target sensorhub-gui
+```
+
+---
+
+## Instalação
+
+Para instalar o *daemon* como um serviço em `systemd`, execute:
+
+```bash
+./install.sh    OBS: implementar
+```
+---
+
+## Uso
+
+Com o *daemon* instalado e rodando, basta executar a interface gráfica através do comando:
+
+```bash
+./build/sensorhub-gui
+```
+
+---
+
+## Desinstalar
+
+Para desinstalar o serviço, execute:
+
+```bash
+./uninstall.sh          OBS: implementar
+```
+
+
+
+
+
+
 
 Num terminal **fora** do toolbox (o toolbox não tem `systemd`):
 
