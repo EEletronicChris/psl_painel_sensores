@@ -101,8 +101,7 @@ static void consultar_daemon(Pedido *ped) {
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
     if (connect(fd, (struct sockaddr *)&end, sizeof(end)) < 0) {
-        ped->erro = g_strdup_printf("Daemon indisponível (%s): %s",
-                                    end.sun_path, strerror(errno));
+        ped->erro = g_strdup_printf("Daemon indisponível (%s): %s", end.sun_path, strerror(errno));
         close(fd);
         return;
     }
@@ -338,7 +337,7 @@ static gboolean ao_responder(gpointer data) {
 
     if (p->thread_ativa) {
         g_thread_join(p->thread_ativa);
-        p->thread_ativa = NULL;
+        p->thread_ativa = NULL;     // libera o timer e o botão *Atualizar* para dispararem novas consultas
     }
     p->ocupado = FALSE;
 
@@ -347,9 +346,8 @@ static gboolean ao_responder(gpointer data) {
         gtk_widget_set_sensitive(p->btn_atualizar, TRUE);
 
         if (!ped->sucesso) {
-            p->lista_carregada = FALSE;
-            gtk_label_set_text(GTK_LABEL(p->rot_status),
-                               ped->erro ? ped->erro : "Daemon indisponível");
+            p->lista_carregada = FALSE;     // força um novo HELLO + LIST quando o daemon voltar
+            gtk_label_set_text(GTK_LABEL(p->rot_status), ped->erro ? ped->erro : "Daemon indisponível");   //exibe a mensagem de erro
             definir_classe(p->rot_status, "erro");
             for (size_t i = 0; i < p->qtd_sensores; i++) {
                 gtk_label_set_text(GTK_LABEL(p->sensores[i].status), "Desconectado");
@@ -396,20 +394,20 @@ static gpointer thread_io(gpointer data) {
     return NULL;
 }
 
-// dispara consulta assíncrona ao daemon em uma thread separada
+// dispara consulta assíncrona ao daemon em uma thread separada (thread E/S)
 // impede que a comunicação via socket congele o GTK
 static void iniciar_consulta(Painel *p) {
     if (p->encerrando || p->ocupado)
         return;
 
-    Pedido *ped = g_new0(Pedido, 1);
+    Pedido *ped = g_new0(Pedido, 1);    // aloca memoria para a thread E/S
     ped->painel = p;
     ped->precisa_lista = !p->lista_carregada;
 
-    p->ocupado = TRUE;
-    gtk_widget_set_sensitive(p->btn_atualizar, FALSE);
+    p->ocupado = TRUE;                                  // flag que garante que só exista uma thread por vez
+    gtk_widget_set_sensitive(p->btn_atualizar, FALSE);  // desabilita o botao atualizar enquanto a consulta está em andamento
     gtk_spinner_start(GTK_SPINNER(p->spinner));
-    p->thread_ativa = g_thread_new("daemon_io", thread_io, ped);
+    p->thread_ativa = g_thread_new("daemon_io", thread_io, ped); // inicia a thread E/S, responsável por conectar ao socket do daemon
 }
 
 static gboolean ao_tick(gpointer user_data) {
