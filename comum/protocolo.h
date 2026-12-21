@@ -13,7 +13,7 @@
  
 #include <stddef.h>                      /* size_t */
  
-#define NOME_SOCKET     "sensor_hub.sock"  /* nome do arquivo do socket Unix */
+#define NOME_SOCKET     "sensorhub.sock"  /* nome do arquivo do socket Unix */
 #define MAX_CLIENTS     8                  /* maximo de clientes simultaneos */
 #define MAX_LINHA       512                /* bytes por mensagem, contando o '\n' */
 #define PROTOCOLO_NOME  "SENSORHUB"        /* 1a palavra da resposta de HELLO */

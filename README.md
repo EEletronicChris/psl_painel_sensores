@@ -1,8 +1,8 @@
 # Projeto SensorHub
 
-O **SensorHub** é um painel de monitoramento de sensores para ambiente Linux composto por um *daemon* em C que coleta métricas de hardware em segundo plano (executando como serviço do `systemd`) e uma interface gráfica em GTK4 para visualização em tempo real.
+O **SensorHub** é um painel de monitoramento de sensores, para ambiente Linux, composto por um *daemon* em C que coleta métricas de hardware em segundo plano, executando como serviço do `systemd`, e uma interface gráfica em GTK4 para visualização em tempo real.
 
-**Integrantes:** Bruno Camargo, Brayan da Silveira, Christopher Costa
+**Integrantes:** Brayan da Silveira, Bruno Camargo, Christopher Costa
 
 ---
 
@@ -123,9 +123,9 @@ $ journalctl --user -u projetod
 Teste rápido do protocolo:
 
 ```bash
-$ nc -U $XDG_RUNTIME_DIR/projeto.sock
-PING
-OK PONG
+$ nc -U $XDG_RUNTIME_DIR/sensorhub.sock
+HELLO
+OK SENSORHUB 1
 ```
 
 A interface: `projeto-gui` (ou `gui/projeto-gui`).
